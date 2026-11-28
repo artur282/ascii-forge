@@ -27,6 +27,18 @@ const FALLBACK_FONT_PATHS: [&str; 3] = [
     "/System/Library/Fonts/Menlo.ttc",
 ];
 
+/// Braille dot positions: (column, row, bit) for dots 1..8.
+const BRAILLE_DOTS: [(u16, u16, u16); 8] = [
+    (0, 0, 0x01),
+    (0, 1, 0x02),
+    (0, 2, 0x04),
+    (1, 0, 0x08),
+    (1, 1, 0x10),
+    (1, 2, 0x20),
+    (0, 3, 0x40),
+    (1, 3, 0x80),
+];
+
 /// Reset sequence appended after every ANSI line.
 const ANSI_RESET: &str = "\x1b[0m";
 
@@ -228,6 +240,10 @@ fn draw_cell_glyph(
     y: u32,
 ) {
     let color = options.foreground.unwrap_or(cell.fg);
+    if let Some(bits) = braille_bits(cell.ch) {
+        draw_braille(image, bits, color, metrics, x, y);
+        return;
+    }
     let mut buffer = [0u8; 4];
     let glyph = cell.ch.encode_utf8(&mut buffer);
     draw_text_mut(
@@ -239,6 +255,43 @@ fn draw_cell_glyph(
         font,
         glyph,
     );
+}
+
+fn braille_bits(ch: char) -> Option<u16> {
+    let code = ch as u32;
+    (0x2800..=0x28FF).contains(&code).then(|| (code - 0x2800) as u16)
+}
+
+/// Braille glyphs are missing from common monospace fonts. Draw the dot matrix
+/// directly so imported braille art survives PNG, JPEG and video export.
+fn draw_braille(
+    image: &mut RgbaImage,
+    bits: u16,
+    color: Rgba,
+    metrics: &CellMetrics,
+    x: u32,
+    y: u32,
+) {
+    let dot_width = (metrics.width / 3).max(1);
+    let dot_height = (metrics.height / 5).max(1);
+    let gap_x = dot_width / 2;
+    let gap_y = dot_height / 2;
+    let origin_x = x + metrics.width.saturating_sub(dot_width * 2 + gap_x) / 2;
+    let origin_y = y + metrics.height.saturating_sub(dot_height * 4 + gap_y * 3) / 2;
+
+    for (column, row, bit) in BRAILLE_DOTS {
+        if bits & bit == 0 {
+            continue;
+        }
+        fill_rect(
+            image,
+            origin_x + u32::from(column) * (dot_width + gap_x),
+            origin_y + u32::from(row) * (dot_height + gap_y),
+            dot_width,
+            dot_height,
+            color,
+        );
+    }
 }
 
 fn create_file(path: &Path) -> Result<BufWriter<File>, RenderError> {

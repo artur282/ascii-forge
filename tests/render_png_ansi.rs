@@ -1,7 +1,7 @@
 //! Integration tests for PNG/JPEG rasterization and ANSI output (issue #3, spec S3).
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
-use ascii_forge::render::{RenderError, RenderOptions, raster};
+use ascii_forge::render::{raster, RenderError, RenderOptions};
 use ascii_forge::scene::{Cell, Frame, Grid, Rgba};
 
 const COLS: u16 = 4;
@@ -59,6 +59,43 @@ fn png_dimensions_follow_cell_metrics() {
         image.dimensions(),
         (u32::from(COLS) * cell_w, u32::from(ROWS) * cell_h)
     );
+}
+
+#[test]
+fn braille_cells_render_their_dot_patterns() {
+    let mut grid = Grid::blank(2, 1, FG, BG);
+    grid.set(
+        0,
+        0,
+        Cell {
+            ch: '⠀',
+            fg: FG,
+            bg: BG,
+        },
+    );
+    grid.set(
+        1,
+        0,
+        Cell {
+            ch: '⣿',
+            fg: Rgba::rgb(255, 0, 0),
+            bg: BG,
+        },
+    );
+    let image = raster::frame_to_rgba(&Frame { index: 0, grid }, &RenderOptions::default())
+        .expect("braille frame");
+    let (cell_w, _) = expected_cell_size(1.0, 1.0);
+    let red_left = image
+        .enumerate_pixels()
+        .filter(|pixel| pixel.0 < cell_w && pixel.2[0] > 200 && pixel.2[1] < 40)
+        .count();
+    let red_right = image
+        .enumerate_pixels()
+        .filter(|pixel| pixel.0 >= cell_w && pixel.2[0] > 200 && pixel.2[1] < 40)
+        .count();
+
+    assert_eq!(red_left, 0, "empty braille cell must stay blank");
+    assert!(red_right > 20, "full braille cell must draw eight dots");
 }
 
 #[test]
