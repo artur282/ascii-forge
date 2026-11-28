@@ -303,9 +303,21 @@ pub struct ImportArgs {
     #[arg(long, value_parser = parse_rows)]
     pub rows: Option<u16>,
 
-    /// Charset preset (ascii, blocks, detailed) or a custom luminance ramp.
+    /// Charset preset (ascii, blocks, detailed, fine) or a custom luminance ramp.
     #[arg(long, value_name = "CHARS")]
     pub charset: Option<String>,
+
+    /// Black level (0-255): pixels at or below it map to the darkest glyph.
+    #[arg(long, default_value_t = 0, value_parser = parse_level)]
+    pub black_level: u8,
+
+    /// White level (0-255): pixels at or above it map to the brightest glyph.
+    #[arg(long, default_value_t = 255, value_parser = parse_level)]
+    pub white_level: u8,
+
+    /// Gamma applied to tonal levels (0.2-4.0; below 1 brightens midtones).
+    #[arg(long, default_value_t = 1.0, value_parser = parse_gamma)]
+    pub gamma: f32,
 
     /// Sample the source color per cell.
     #[arg(long)]
@@ -420,6 +432,21 @@ fn parse_rows(value: &str) -> std::result::Result<u16, String> {
 
 fn parse_fps(value: &str) -> std::result::Result<u16, String> {
     parse_u16_range(value, "fps", 1, 60)
+}
+
+fn parse_level(value: &str) -> std::result::Result<u8, String> {
+    parse_u16_range(value, "level", 0, 255).map(|level| level as u8)
+}
+
+fn parse_gamma(value: &str) -> std::result::Result<f32, String> {
+    let gamma: f32 = value
+        .parse()
+        .map_err(|_| format!("gamma must be a number, got `{value}`"))?;
+    if gamma.is_finite() && (0.2..=4.0).contains(&gamma) {
+        Ok(gamma)
+    } else {
+        Err(format!("gamma must be between 0.2 and 4.0, got {gamma}"))
+    }
 }
 
 fn parse_max_frames(value: &str) -> std::result::Result<u32, String> {
@@ -691,6 +718,9 @@ fn run_import(args: ImportArgs, json: bool) -> Result<()> {
         cols: args.cols,
         rows: args.rows,
         charset: resolve_charset(args.charset.as_deref())?,
+        black_level: args.black_level,
+        white_level: args.white_level,
+        gamma: args.gamma,
         color: args.color,
         braille: args.braille,
         dither: args.dither,

@@ -23,6 +23,8 @@ pub const ASCII_CHARSET: &str = " .:-=+*#%@";
 pub const BLOCKS_CHARSET: &str = " ░▒▓█";
 /// Denser ramp for detailed images.
 pub const DETAILED_CHARSET: &str = " .,:;irsXA253hMHGS#9B&@";
+/// Paul Bourke's 70-glyph photographic ramp, ordered dark to bright.
+pub const FINE_CHARSET: &str = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
 
 /// Default target columns.
 pub const DEFAULT_COLS: u16 = 80;
@@ -87,6 +89,9 @@ pub struct ImportOptions {
     pub background: Rgba,
     pub foreground: Rgba,
     pub cell_aspect: f32,
+    pub black_level: u8,
+    pub white_level: u8,
+    pub gamma: f32,
     pub fps: u16,
     pub max_frames: u32,
 }
@@ -105,6 +110,9 @@ impl Default for ImportOptions {
             background: Rgba::rgb(0, 0, 0),
             foreground: Rgba::rgb(255, 255, 255),
             cell_aspect: DEFAULT_CELL_ASPECT,
+            black_level: 0,
+            white_level: 255,
+            gamma: 1.0,
             fps: DEFAULT_FPS,
             max_frames: DEFAULT_MAX_FRAMES,
         }
@@ -145,10 +153,17 @@ impl ImportOptions {
                 self.cell_aspect
             )));
         }
-        if self.braille && self.dither {
-            return Err(ImportError::Options(
-                "--braille and --dither cannot be combined".to_string(),
-            ));
+        if self.white_level <= self.black_level {
+            return Err(ImportError::Options(format!(
+                "white level {} must be greater than black level {}",
+                self.white_level, self.black_level
+            )));
+        }
+        if !self.gamma.is_finite() || !(0.2..=4.0).contains(&self.gamma) {
+            return Err(ImportError::Options(format!(
+                "gamma {} out of range 0.2..=4.0",
+                self.gamma
+            )));
         }
         if self.braille && self.edges {
             return Err(ImportError::Options(
@@ -187,6 +202,7 @@ pub fn resolve_charset(value: Option<&str>) -> Result<String, ImportError> {
         "ascii" | "default" => ASCII_CHARSET.to_string(),
         "blocks" => BLOCKS_CHARSET.to_string(),
         "detailed" => DETAILED_CHARSET.to_string(),
+        "fine" | "bourke" => FINE_CHARSET.to_string(),
         _ => value.to_string(),
     })
 }
@@ -337,6 +353,32 @@ pub fn build_video_scene(
     Ok(scene)
 }
 
+/// Black/white levels and gamma mapped to a 0..=1 tonal level.
+fn tone_level(value: f32, options: &ImportOptions) -> f32 {
+    let level = level_range(value, options);
+    if options.gamma == 1.0 {
+        level
+    } else {
+        level.powf(options.gamma)
+    }
+}
+
+/// Stretch a sampled color the same way as its luminance so dark sources keep
+/// their hue but gain visible contrast on a dark canvas.
+fn tone_color(color: Rgba, options: &ImportOptions) -> Rgba {
+    let channel = |value: u8| {
+        let stretched = level_range(f32::from(value) / 255.0, options);
+        (stretched * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    Rgba::new(channel(color.r), channel(color.g), channel(color.b), 255)
+}
+
+fn level_range(value: f32, options: &ImportOptions) -> f32 {
+    let black = f32::from(options.black_level) / 255.0;
+    let white = f32::from(options.white_level) / 255.0;
+    ((value - black) / (white - black)).clamp(0.0, 1.0)
+}
+
 fn character_grid(
     image: &DynamicImage,
     cols: u16,
@@ -352,7 +394,7 @@ fn character_grid(
     let mut values = Vec::with_capacity(usize::from(cols) * usize::from(rows));
     for pixel in resized.pixels() {
         let color = blend_pixel(*pixel, options.background);
-        let mut value = luminance(color);
+        let mut value = tone_level(luminance(color), options);
         if options.invert {
             value = 1.0 - value;
         }
@@ -374,10 +416,11 @@ fn character_grid(
                 ramp_glyph(values[index], &charset)
             };
             let fg = if options.color {
-                blend_pixel(
+                let sampled = blend_pixel(
                     *resized.get_pixel(u32::from(x), u32::from(y)),
                     options.background,
-                )
+                );
+                tone_color(sampled, options)
             } else {
                 options.foreground
             };
@@ -409,29 +452,45 @@ fn braille_grid(
         FilterType::Triangle,
     );
     let mut grid = Grid::blank(cols, rows, options.foreground, Rgba::TRANSPARENT);
+    let dot_cols_usize = usize::try_from(dot_cols).expect("dot columns fit in usize");
+    let mut values = Vec::with_capacity(usize::try_from(dot_cols * dot_rows).unwrap_or(0));
+    for py in 0..dot_rows {
+        for px in 0..dot_cols {
+            let color = blend_pixel(*dots.get_pixel(px, py), options.background);
+            let mut value = tone_level(luminance(color), options);
+            if options.invert {
+                value = 1.0 - value;
+            }
+            values.push(value);
+        }
+    }
+    if options.dither {
+        floyd_steinberg(
+            &mut values,
+            u16::try_from(dot_cols).unwrap_or(u16::MAX),
+            u16::try_from(dot_rows).unwrap_or(u16::MAX),
+            1.0,
+        );
+    }
 
     for y in 0..rows {
         for x in 0..cols {
             let mut bits = 0_u16;
             for (dx, dy, bit) in BRAILLE_DOTS {
-                let px = u32::from(x) * 2 + u32::from(dx);
-                let py = u32::from(y) * 4 + u32::from(dy);
-                let color = blend_pixel(*dots.get_pixel(px, py), options.background);
-                let mut value = luminance(color);
-                if options.invert {
-                    value = 1.0 - value;
-                }
-                if value < 0.5 {
+                let px = usize::from(x) * 2 + usize::from(dx);
+                let py = usize::from(y) * 4 + usize::from(dy);
+                if values[py * dot_cols_usize + px] >= 0.5 {
                     bits |= bit;
                 }
             }
             let ch = char::from_u32(0x2800 + u32::from(bits))
                 .expect("braille codepoint is always valid");
             let fg = if options.color {
-                blend_pixel(
+                let sampled = blend_pixel(
                     *cell_colors.get_pixel(u32::from(x), u32::from(y)),
                     options.background,
-                )
+                );
+                tone_color(sampled, options)
             } else {
                 options.foreground
             };
@@ -540,10 +599,22 @@ fn luminance(color: Rgba) -> f32 {
 }
 
 fn output_dimensions(cols: u16, rows: u16, cell_aspect: f32) -> (u32, u32) {
-    let width = (u32::from(cols) * OUTPUT_CELL_PIXELS).clamp(16, 8192);
-    let height = ((f32::from(rows) * OUTPUT_CELL_PIXELS as f32 / cell_aspect).round() as u32)
-        .clamp(16, 8192);
+    let width = even_dimension(u32::from(cols) * OUTPUT_CELL_PIXELS);
+    let height = even_dimension(
+        (f32::from(rows) * OUTPUT_CELL_PIXELS as f32 / cell_aspect).round() as u32,
+    );
     (width, height)
+}
+
+/// Video encoders require even dimensions; imported scenes must be renderable
+/// as MP4 without a manual width/height override.
+fn even_dimension(value: u32) -> u32 {
+    let clamped = value.clamp(16, 8192);
+    if clamped % 2 == 0 {
+        clamped
+    } else {
+        (clamped + 1).min(8192)
+    }
 }
 
 fn scene_errors(errors: Vec<ValidationError>) -> ImportError {
