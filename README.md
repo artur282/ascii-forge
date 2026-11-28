@@ -173,17 +173,41 @@ tag release process.
 - `import photo.png --cols 80 --color` converts a still image to a `Grid` scene.
 - Rows are derived from the source aspect and the scene cell aspect unless
   `--rows` is given.
-- Charsets: `ascii` (` .:-=+*#%@`), `blocks` (` ░▒▓█`), `detailed`, or a custom
-  luminance ramp. `--invert`, `--background`, `--foreground`, `--dither` and
-  `--edges` are available. `--braille` cannot be combined with `--dither` or
-  `--edges`, and `--dither`/`--edges` are mutually exclusive.
+- Charsets: `ascii` (` .:-=+*#%@`), `blocks` (` ░▒▓█`), `detailed`, `fine`
+  (Paul Bourke's 70-glyph photographic ramp) or a custom luminance ramp.
+  `--invert`, `--background`, `--foreground`, `--dither` and `--edges` are
+  available. `--braille` cannot be combined with `--edges`, and `--dither` and
+  `--edges` are mutually exclusive.
+- `--black-level` and `--white-level` (0-255) stretch the source tones before
+  glyph selection; pixels at or below the black level become spaces and pixels
+  at or above the white level use the densest glyph. This removes the flat haze
+  that dark photographs otherwise produce. `--gamma` (0.2-4.0, default 1.0)
+  adjusts midtones; values below 1 brighten them. With `--color`, the same
+  stretch is applied to sampled RGB so dark hues stay visible on a dark canvas.
 - `--braille` samples 2×4 pixels per cell and emits Unicode braille
-  U+2800..U+28FF.
+  U+2800..U+28FF. Bright pixels light dots; `--invert` reverses the mapping.
+  `--braille --dither` applies Floyd-Steinberg error diffusion across the dot
+  grid for smoother gradients.
 - Videos and GIFs decode through FFmpeg into a `Frames` layer; `--fps` and
   `--max-frames` bound the sampled animation. The resulting scene renders to
   GIF like any other timeline.
 - Imported scenes are self-contained JSON; keep `--max-frames` small for large
   sources.
+
+### Batch wallpaper conversion
+
+`python3 scripts/wallpapers_to_ascii.py` converts every PNG in the configured
+wallpaper directory into a 200-column `fine`-charset ASCII PNG and a 72-frame
+MP4 at 24 fps. Black and white levels come from each source's 2nd and 98th
+percentiles, so dark photographs gain detail instead of a flat glyph haze. The
+renderer adds a slow zoom keyframe track, a short fade and one bounded
+scanline pass. Outputs land in `out/wallpaper-ascii/` with `report.json`.
+Passing `--braille` produces extra 2×4-dot variants with Floyd-Steinberg
+dithering applied internally (the script has no separate `--dither` flag).
+The script needs Pillow and accepts `--source-dir`, `--out-dir`, `--cols`,
+`--frames`, `--fps` and `--only`. `Forest-Dark.png` in the sample set has a
+corrupt IDAT chunk, so the script recovers its decodable rows into a clean
+source copy and crops the damaged tail.
 
 ### CLI
 
@@ -390,9 +414,10 @@ Offline template shapes:
 the global `--json`. Template mode uses `--title` as its required title and
 never calls the network.
 
-`import` flags: `--cols`, `--rows`, `--charset`, `--color`, `--braille`,
-`--dither`, `--edges`, `--invert`, `--background`, `--foreground`, `--fps`,
-`--max-frames`, `--ffmpeg-path`, `--ffprobe-path`, `--out` and `--json`.
+`import` flags: `--cols`, `--rows`, `--charset`, `--black-level`,
+`--white-level`, `--gamma`, `--color`, `--braille`, `--dither`, `--edges`,
+`--invert`, `--background`, `--foreground`, `--fps`, `--max-frames`,
+`--ffmpeg-path`, `--ffprobe-path`, `--out` and `--json`.
 
 ### One-shot images for agents
 

@@ -98,7 +98,11 @@ ascii-forge render scene.json --format png --out <FILE>
 ```
 
 Use `--edges` for line art, `--braille` for fine detail, `--dither` for
-monochrome shading, and `--max-frames`/`--fps` to bound video imports.
+monochrome shading, and `--max-frames`/`--fps` to bound video imports. For dark
+photographic sources, add `--charset fine --color --black-level 30
+--white-level 220 --gamma 0.9`: the level stretch removes flat haze and keeps
+sampled hues visible. Braille lights dots for bright pixels and accepts
+`--dither` for smoother dot gradients.
 
 ## Hard Rules
 
