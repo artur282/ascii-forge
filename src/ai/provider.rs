@@ -11,10 +11,10 @@ use std::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use thiserror::Error;
 
-use crate::cache::{ProjectCache, sha256_hex};
+use crate::cache::{sha256_hex, ProjectCache};
 
 /// Cache namespace used for provider responses.
 pub const AI_CACHE_NAMESPACE: &str = "ai";
@@ -287,10 +287,12 @@ impl OpenAiProvider {
 
         validate_base_url(&base_url)?;
 
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .build();
+        let agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
 
         Ok(Self {
             api_key,
@@ -318,21 +320,24 @@ impl OpenAiProvider {
         let response = self
             .agent
             .post(&self.endpoint())
-            .set("Authorization", &format!("Bearer {}", self.api_key))
-            .set("Content-Type", "application/json")
+            .header("Authorization", &format!("Bearer {}", self.api_key))
+            .header("Content-Type", "application/json")
             .send_json(body);
 
         match response {
-            Ok(response) => response
-                .into_string()
-                .map_err(|error| ProviderError::Transport {
-                    message: error.to_string(),
-                }),
-            Err(ureq::Error::Status(status, response)) => Err(ProviderError::Http {
-                status,
-                body: truncate_body(&response.into_string().unwrap_or_default()),
-            }),
-            Err(ureq::Error::Transport(error)) => Err(ProviderError::Transport {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                let body = response.into_body().read_to_string().unwrap_or_default();
+                if (400..600).contains(&status) {
+                    Err(ProviderError::Http {
+                        status,
+                        body: truncate_body(&body),
+                    })
+                } else {
+                    Ok(body)
+                }
+            }
+            Err(error) => Err(ProviderError::Transport {
                 message: error.to_string(),
             }),
         }

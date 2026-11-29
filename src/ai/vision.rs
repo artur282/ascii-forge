@@ -186,7 +186,11 @@ impl OpenAiVisionProvider {
             api_key,
             base_url,
             model,
-            agent: ureq::AgentBuilder::new().timeout(REQUEST_TIMEOUT).build(),
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(REQUEST_TIMEOUT))
+                .http_status_as_error(false)
+                .build()
+                .new_agent(),
         })
     }
 
@@ -205,14 +209,21 @@ impl VisionProvider for OpenAiVisionProvider {
         let response = self
             .agent
             .post(&self.endpoint())
-            .set("Authorization", &format!("Bearer {}", self.api_key))
-            .set("Content-Type", "application/json")
-            .send_bytes(&payload)
+            .header("Authorization", &format!("Bearer {}", self.api_key))
+            .header("Content-Type", "application/json")
+            .send(payload)
             .map_err(provider_failure)?;
 
-        let text = response.into_string().map_err(|error| {
+        let status = response.status().as_u16();
+        let text = response.into_body().read_to_string().map_err(|error| {
             VisionError::Provider(format!("could not read the vision response: {error}"))
         })?;
+        if (400..600).contains(&status) {
+            let detail: String = text.trim().chars().take(200).collect();
+            return Err(VisionError::Provider(format!(
+                "vision endpoint returned HTTP {status}: {detail}"
+            )));
+        }
         parse_chat_response(&text)
     }
 
@@ -391,16 +402,7 @@ fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
 }
 
 fn provider_failure(error: ureq::Error) -> VisionError {
-    match error {
-        ureq::Error::Status(status, response) => {
-            let detail = response.into_string().unwrap_or_default();
-            let detail: String = detail.trim().chars().take(200).collect();
-            VisionError::Provider(format!("vision endpoint returned HTTP {status}: {detail}"))
-        }
-        ureq::Error::Transport(transport) => {
-            VisionError::Provider(format!("vision request failed: {transport}"))
-        }
-    }
+    VisionError::Provider(format!("vision request failed: {error}"))
 }
 
 #[derive(Deserialize)]
