@@ -11,10 +11,10 @@ use std::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::cache::{sha256_hex, ProjectCache};
+use crate::cache::{ProjectCache, sha256_hex};
 
 /// Cache namespace used for provider responses.
 pub const AI_CACHE_NAMESPACE: &str = "ai";
