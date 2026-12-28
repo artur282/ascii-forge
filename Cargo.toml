@@ -25,7 +25,7 @@ gif = "0.14"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 imageproc = { version = "0.27", default-features = false, features = ["text"] }
 quantette = "0.6"
-quick-xml = "0.42"
+quick-xml = "0.43"
 ratatui = "0.30"
 rmcp = { version = "3.10", features = ["transport-io"], optional = true }
 schemars = "1.2"
